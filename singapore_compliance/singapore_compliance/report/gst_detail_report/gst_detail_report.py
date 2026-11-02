@@ -2,12 +2,30 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 
 def execute(filters=None):
 	columns = get_columns(filters)
 	data = get_data(filters)
 	return columns, data
+
+
+def round_invoice_tax_shares(rows):
+	"""Round each line's tax share to 2 decimals so the lines of an invoice add up to the
+	rounded invoice tax; the rounding difference goes on the line with the largest share."""
+	groups = {}
+	for row in rows:
+		groups.setdefault((row.get("name"), row.get("gst_code")), []).append(row)
+
+	for group in groups.values():
+		target = flt(sum(flt(r.get("amount")) for r in group), 2)
+		for r in group:
+			r["amount"] = flt(r.get("amount"), 2)
+		diff = flt(target - sum(r["amount"] for r in group), 2)
+		if diff:
+			largest = max(group, key=lambda r: abs(r["amount"]))
+			largest["amount"] = flt(largest["amount"] + diff, 2)
 
 
 def get_columns(filters=None):
@@ -444,6 +462,7 @@ def get_data(filters=None):
 				date_params,
 				as_dict=True,
 			)
+			round_invoice_tax_shares(p_sql_data)
 
 		landed_cost_accounts = [
 			acc for acc in [
