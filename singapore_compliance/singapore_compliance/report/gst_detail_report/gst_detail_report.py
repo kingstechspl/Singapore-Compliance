@@ -49,22 +49,10 @@ def get_columns(filters=None):
 	return columns
 
 
-def sort_rows(rows, order_by_date="", order_by_supplier=""):
-	# Supplier is the tie-breaker within a date, so sort by it first (stable sort),
-	# then sort by date as the primary key. Blank means leave that key unsorted.
-	if order_by_supplier:
-		rows = sorted(rows, key=lambda d: (d.get("party_name") or ""), reverse=order_by_supplier == "Descending")
-	if order_by_date:
-		rows = sorted(rows, key=lambda d: d.get("date"), reverse=order_by_date == "Descending")
-	return rows
-
-
 def get_data(filters=None):
 	out_data = []
 	from_date = filters.get("from_date")
 	to_date = filters.get("to_date")
-	order_by_date = filters.get("order_by_date") or ""
-	order_by_supplier = filters.get("order_by_supplier") or ""
 	sgst_details = frappe.db.get_all(
 		"SGST Detail",
 		{"parent": "Singapore GST Settings", "company": filters.company},
@@ -142,7 +130,7 @@ def get_data(filters=None):
 		jv_data = frappe.db.sql(jv_query, params, as_dict=True)
 		total_jv = 0
 		for data in jv_data:
-			data["amount"] = flt(-data.get("credit") or data.get("debit"), 2)
+			data["amount"] = -data.get("credit") or data.get("debit")
 			k = data.get("debit") - data.get("credit")
 			total_jv = total_jv + k
 		py_query = """
@@ -185,7 +173,6 @@ def get_data(filters=None):
 		py_data = frappe.db.sql(py_query, params_py, as_dict=True)
 		total_py = 0
 		for data in py_data:
-			data["amount"] = flt(data.get("amount"), 2)
 			k = data.get("amount")
 			total_py = total_py + k
 		query = """
@@ -224,10 +211,10 @@ def get_data(filters=None):
 			{"transaction_type": "Box 1 Total value of standard-rated supplies (excluding GST)", "heading": 1}
 		]
 		box_2 = [
-			{"transaction_type": "Box 2 Total value of zero rated supplies", "heading": 1}
+			{"transaction_type": "Box 2 Total value of standard-rated supplies (excluding GST)", "heading": 1}
 		]
 		box_3 = [
-			{"transaction_type": "Box 3 Total value of exempt supplies", "heading": 1}
+			{"transaction_type": "Box 3 Total value of standard-rated supplies (excluding GST)", "heading": 1}
 		]
 		out_data = []
 		sales_invoice_with_tax = []
@@ -241,14 +228,13 @@ def get_data(filters=None):
 		box_6_balance_total = 0
 		total = 0
 		if sql_data:
-			cp_sqldata = sort_rows(sql_data, order_by_date, order_by_supplier)
+			cp_sqldata = sql_data.copy()
 			for data in cp_sqldata:
 				if data.get("gst_code") in [
 					sgst_details[0].get("box_1"),
 					sgst_details[0].get("box_2"),
 					sgst_details[0].get("box_3"),
 				]:
-					data["amount"] = flt(data["amount"], 2)
 					sales_invoice_with_tax_total = sales_invoice_with_tax_total + data["amount"]
 					box_6_balance_total = box_6_balance_total + data.get("amount")
 					data["balance"] = box_6_balance_total
@@ -256,7 +242,7 @@ def get_data(filters=None):
 				cp_dict = data.copy()
 				cp_dict["gst_rate"] = 0
 				cp_dict["net_amount"] = 0
-				cp_dict["amount"] = flt(cp_dict["taxless_total"], 2)
+				cp_dict["amount"] = cp_dict["taxless_total"]
 				if data.get("gst_code") == sgst_details[0].get("box_1"):
 					total = total + cp_dict.get("amount")
 					box_1_total = box_1_total + cp_dict.get("amount")
@@ -281,11 +267,7 @@ def get_data(filters=None):
 
 		if py_data:
 			box_3.extend(py_data)
-		box_3_total = flt(box_3_total + total_jv + total_py, 2)
-		box_1_total = flt(box_1_total, 2)
-		box_2_total = flt(box_2_total, 2)
-		total = flt(total, 2)
-		sales_invoice_with_tax_total = flt(sales_invoice_with_tax_total, 2)
+		box_3_total = box_3_total + total_jv + total_py
 		box_1_total_line = [
 			{
 				"transaction_type": "<b>Box 1 Total value of standard-rated supplies (excluding GST)</b>",
@@ -295,14 +277,14 @@ def get_data(filters=None):
 		]
 		box_2_total_line = [
 			{
-				"transaction_type": "<b>Box 2 Total value of zero rated supplies</b>",
+				"transaction_type": "<b>Box 2 Total value of standard-rated supplies (excluding GST)</b>",
 				"heading": 1,
 				"amount": box_2_total,
 			}
 		]
 		box_3_total_line = [
 			{
-				"transaction_type": "<b>Box 3 Total value of exempt supplies</b>",
+				"transaction_type": "<b>Box 3 Total value of standard-rated supplies (excluding GST)</b>",
 				"heading": 1,
 				"amount": box_3_total,
 			}
@@ -624,9 +606,9 @@ def get_data(filters=None):
 					pe.party_name AS party_name,
 					atc.account_head AS gst_code,
 					atc.rate AS gst_rate,
-					(atc.base_total - atc.base_tax_amount) AS net_amount,
+					atc.base_total AS net_amount,
 					atc.base_tax_amount AS amount,
-					(atc.base_total - atc.base_tax_amount) AS taxless_total
+					atc.base_total AS taxless_total
 				FROM
 					`tabPayment Entry` AS pe
 					JOIN `tabAdvance Taxes and Charges` AS atc ON atc.parent = pe.name
@@ -697,23 +679,21 @@ def get_data(filters=None):
 				{"transaction_type": "Box 5 Total value of taxable purchases (excluding GST)", "heading": 1}
 			)
 
-			cp_sqldata = sort_rows(p_sql_data, order_by_date, order_by_supplier)
+			cp_sqldata = p_sql_data.copy()
 			for data in cp_sqldata:
 				# if data.get('gst_code') in [sgst_details[0].get('box_1'), sgst_details[0].get('box_2'), sgst_details[0].get('box_3')]:
-				data["amount"] = flt(data["amount"], 2)
 				purchase_invoice_with_tax_total = purchase_invoice_with_tax_total + data["amount"]
 				box_7_balance_total = box_7_balance_total + data.get("amount")
 				data["balance"] = box_7_balance_total
 				purchase_invoice_with_tax.append(data)
 				cp_dict = data.copy()
 				cp_dict["net_amount"] = 0
-				cp_dict["amount"] = flt(cp_dict["taxless_total"], 2)
+				cp_dict["amount"] = cp_dict["taxless_total"]
 				box_5_balance_total = box_5_balance_total + cp_dict.get("amount")
 				cp_dict["balance"] = box_5_balance_total
 				purchase_row_without_gst.append(cp_dict)
 				p_total = p_total + cp_dict.get("amount")
-			box_5[0]["amount"] = flt(p_total, 2)
-			purchase_invoice_with_tax_total = flt(purchase_invoice_with_tax_total, 2)
+			box_5[0]["amount"] = p_total
 			out_data = out_data + purchase_row_without_gst + box_5
 		if sales_invoice_with_tax:
 			out_data.append(
@@ -751,7 +731,7 @@ def get_data(filters=None):
 				}
 			)
 		box_8 = []
-		if purchase_invoice_with_tax or sales_invoice_with_tax:
+		if purchase_invoice_with_tax_total and sales_invoice_with_tax_total:
 			if sales_invoice_with_tax_total > purchase_invoice_with_tax_total:
 				box_8 = [
 					{
