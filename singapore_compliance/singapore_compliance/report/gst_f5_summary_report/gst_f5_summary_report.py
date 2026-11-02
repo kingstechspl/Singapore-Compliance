@@ -258,7 +258,7 @@ def get_data(filters=None):
 
 				SELECT
 					pt.account_head AS gst_code,
-					(pi.base_net_amount / NULLIF(p.base_net_total, 0)) * pt.base_tax_amount AS amount,
+					IFNULL((pi.base_net_amount / NULLIF(p.base_net_total, 0)) * pt.base_tax_amount, 0) AS amount,
 					pi.base_net_amount AS taxless_total
 				FROM
 					`tabPurchase Invoice` AS p
