@@ -35,6 +35,9 @@ def get_data(filters=None):
 			"box_2",
 			"box_3",
 			"box_5",
+			"box_5_1",
+			"box_5_2",
+			"box_5_3",
 			"bank_interest_income",
 			"realised_exchange_gainloss",
 			"other_income",
@@ -45,6 +48,10 @@ def get_data(filters=None):
 		sgst_details[0].get("box_1")
 		or sgst_details[0].get("box_2")
 		or sgst_details[0].get("box_3")
+		or sgst_details[0].get("box_5")
+		or sgst_details[0].get("box_5_1")
+		or sgst_details[0].get("box_5_2")
+		or sgst_details[0].get("box_5_3")
 		or sgst_details[0].get("bank_interest_income")
 		or sgst_details[0].get("realised_exchange_gainloss")
 	):
@@ -191,14 +198,14 @@ def get_data(filters=None):
 		]
 		box_2_total_line = [
 			{
-				"transaction_type": "Box 2 Total value of standard-rated supplies (excluding GST)",
+				"transaction_type": "Box 2 Total value of zero-rated supplies (excluding GST)",
 				"heading": 1,
 				"amount": box_2_total,
 			}
 		]
 		box_3_total_line = [
 			{
-				"transaction_type": "Box 3 Total value of standard-rated supplies (excluding GST)",
+				"transaction_type": "Box 3 Total value of exempt supplies (excluding GST)",
 				"heading": 1,
 				"amount": abs(box_3_total + total_jv + total_py),
 			}
@@ -211,6 +218,7 @@ def get_data(filters=None):
 
 		pi_query = '''
 		SELECT
+			p.name AS invoice_name,
 			pt.account_head AS gst_code,
 			pt.base_tax_amount as amount,
 			IF(pt.included_in_print_rate, p.net_total, p.base_net_total) as taxless_total
@@ -221,12 +229,18 @@ def get_data(filters=None):
 			pt.parent = p.name
 			AND p.docstatus = 1
 			AND pt.parenttype = 'Purchase Invoice'
-			AND pt.account_head = %(box_5)s
+			AND pt.account_head IN %(accounts)s
 		'''
 
-		params = {
-			"box_5": sgst_details[0].get("box_5")
-		}
+		accounts = tuple(dict.fromkeys(
+			acc for acc in (
+				sgst_details[0].get("box_5"),
+				sgst_details[0].get("box_5_1"),
+				sgst_details[0].get("box_5_2"),
+				sgst_details[0].get("box_5_3"),
+			) if acc
+		))
+		params = {"accounts": accounts}
 		
 		if filters.company:
 			pi_query += " AND p.company = %(company)s"
@@ -241,7 +255,7 @@ def get_data(filters=None):
 			params["to_date"] = filters.to_date
 
 		pi_query += " ORDER BY p.name"
-		p_sql_data = frappe.db.sql(pi_query, params, as_dict=True)
+		p_sql_data = frappe.db.sql(pi_query, params, as_dict=True) if accounts else []
 		box_5_balance_total = 0
 		box_7_balance_total = 0
 		box_5 = [
@@ -252,6 +266,7 @@ def get_data(filters=None):
 			}
 		]
 		p_total = 0
+		seen_purchase_invoices = set()
 		purchase_invoice_with_tax = []
 		purchase_invoice_with_tax_total = 0
 		if p_sql_data:
@@ -267,7 +282,9 @@ def get_data(filters=None):
 				cp_dict["amount"] = cp_dict["taxless_total"]
 				box_5_balance_total = box_5_balance_total + cp_dict.get("amount")
 				cp_dict["balance"] = box_5_balance_total
-				p_total = p_total + cp_dict.get("amount")
+				if data["invoice_name"] not in seen_purchase_invoices:
+						p_total += cp_dict["amount"]
+						seen_purchase_invoices.add(data["invoice_name"])
 			box_5[0]["amount"] = p_total
 		out_data = out_data + box_5
 		box_6 = [{"transaction_type": "Total for Box 6 Output tax due", "heading": 1, "amount": 0}]
@@ -281,20 +298,16 @@ def get_data(filters=None):
 			box_7[0]["amount"] = purchase_invoice_with_tax_total
 			# out_data = out_data + [{'transaction_type':'Total for Box 7 Input tax and refunds claimed', 'heading':1, 'amount':purchase_invoice_with_tax_total}]
 		out_data = out_data + box_6 + box_7
-		box_8 = [{"transaction_type": "Box 8 Tax", "heading": 1, "amount": 0}]
-		if purchase_invoice_with_tax_total and sales_invoice_with_tax_total:
-			if sales_invoice_with_tax_total > purchase_invoice_with_tax_total:
-				box_8[0]["transaction_type"] = "Box 8 Tax To Be Paid"
-				box_8[0]["amount"] = sales_invoice_with_tax_total - purchase_invoice_with_tax_total
-				# box_8 = [{'transaction_type':'Box 8 Tax To Be Paid', 'heading':1, 'amount': sales_invoice_with_tax_total-purchase_invoice_with_tax_total}]
-			elif sales_invoice_with_tax_total < purchase_invoice_with_tax_total:
-				box_8[0]["transaction_type"] = "Box 8 Tax To Be Claimed"
-				box_8[0]["amount"] = purchase_invoice_with_tax_total - sales_invoice_with_tax_total
-				# box_8 = [{'transaction_type':'Box 8 Tax To Be Claimed', 'heading':1, 'amount': purchase_invoice_with_tax_total-sales_invoice_with_tax_total}]
-			elif sales_invoice_with_tax_total == purchase_invoice_with_tax_total:
-				box_8 = [
-					{"transaction_type": "Box 8 Tax", "heading": 1, "amount": purchase_invoice_with_tax_total}
-				]
+		net_gst = sales_invoice_with_tax_total - purchase_invoice_with_tax_total
+		box_8 = [{
+			"transaction_type": (
+				"Box 8 Tax To Be Paid" if net_gst > 0
+				else "Box 8 Tax To Be Claimed" if net_gst < 0
+				else "Box 8 Tax"
+			),
+			"heading": 1,
+			"amount": abs(net_gst),
+		}]
 		box_9 = [
 			{"transaction_type": "Total value of goods imported under this scheme", "heading": 1, "amount": 0}
 		]

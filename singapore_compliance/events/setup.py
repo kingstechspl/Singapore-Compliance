@@ -339,24 +339,26 @@ def run_sg_tax_setup(params):
 
 def update_gst_settings(params):
 	company = params.company_name
-	if not frappe.db.exists("Singapore GST Settings", "Singapore GST Settings"):
-		return
+	if not frappe.db.exists("DocType", "Singapore GST Settings"):
+		frappe.throw(_("Singapore GST Settings DocType is missing."))
 
 	doc = frappe.get_single("Singapore GST Settings")
-	box_1 = frappe.db.get_value("Account", {"account_name": "Output-GST-SR9"}, "name")
-	box_2 = frappe.db.get_value("Account", {"account_name": "Output-GST-ZR"}, "name")
-	box_3 = frappe.db.get_value("Account", {"account_name": "Output-GST-ES33"}, "name")
-	box_5 = frappe.db.get_value("Account", {"account_name": "Input-GST-TX9"}, "name")
-	box_5_1 = frappe.db.get_value("Account", {"account_name": "Input-GST-ZP"}, "name")
-	box_5_2 = frappe.db.get_value("Account", {"account_name": "Input-GST-IM9"}, "name")
+	if any(row.company == company for row in doc.get("sgst_details", [])):
+		return
+	box_1 = frappe.db.get_value("Account", {"account_name": "Output-GST-SR9", "company": company}, "name")
+	box_2 = frappe.db.get_value("Account", {"account_name": "Output-GST-ZR", "company": company}, "name")
+	box_3 = frappe.db.get_value("Account", {"account_name": "Output-GST-ES33", "company": company}, "name")
+	box_5 = frappe.db.get_value("Account", {"account_name": "Input-GST-TX9", "company": company}, "name")
+	box_5_1 = frappe.db.get_value("Account", {"account_name": "Input-GST-ZP", "company": company}, "name")
+	box_5_2 = frappe.db.get_value("Account", {"account_name": "Input-GST-IM9", "company": company}, "name")
 
-	default_income_account = frappe.db.get_value("Account", {"account_name": "Other Income"}, "name")
+	default_income_account = frappe.db.get_value("Account", {"account_name": "Other Income", "company": company}, "name")
 	default_bank_interest_account = frappe.db.get_value(
-		"Account", {"account_name": "Fixed Deposit Interest Earned"}, "name"
+		"Account", {"account_name": "Fixed Deposit Interest Earned", "company": company}, "name"
 	)
 
 	exchange_gain_loss_account = frappe.db.get_value(
-		"Account", {"account_name": "Currency Exchange Differences"}, "name"
+		"Account", {"account_name": "Currency Exchange Differences", "company": company}, "name"
 	)
 
 	doc.append(
